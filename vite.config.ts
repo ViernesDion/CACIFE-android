@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import siteConfiguration from './.figma/make/site.json'
-import { frontendAssets } from './.figma/make/import-assets.mjs'
 
 
 // Vite config — https://vitejs.dev/config/
@@ -20,7 +19,6 @@ export default defineConfig(({ mode }) => {
       minify: !emitSourcemaps,
     },
     plugins: [
-frontendAssets(),
 react(),
       tailwindcss(),
       figmaSiteConfiguration(siteConfiguration),
