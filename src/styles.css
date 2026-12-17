@@ -350,3 +350,13 @@ b.despesa { color: #b7463e; }
   .modal-body { max-height: calc(90vh - 80px); }
   .modal-backdrop { background: rgba(14,19,38,.55); }
 }
+
+/* Tela cheia: o app passa por baixo das barras do sistema, com espaço de segurança */
+:root {
+  --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+}
+.app-shell { padding-bottom: calc(92px + var(--sab)); }
+.app-header { height: calc(62px + var(--sat)); padding-top: calc(8px + var(--sat)); }
+.bottom-nav { height: calc(74px + var(--sab)); padding-bottom: calc(7px + var(--sab)); }
+.modal-body { padding-bottom: calc(17px + var(--sab)); }

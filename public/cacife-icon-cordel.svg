@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">Ícone Cacife — selo de cordel</title>
+  <desc id="desc">Um selo irregular com letra C recortada, inspirado em xilogravura e impressão popular brasileira.</desc>
+  <rect width="1024" height="1024" fill="#251641"/>
+
+  <!-- Selo talhado, com raios irregulares e tinta caju. -->
+  <path fill="#FFC857" d="
+    M 510 72
+    L 557 158 L 648 111 L 671 211 L 775 182
+    L 766 291 L 885 315 L 826 407 L 944 479
+    L 846 543 L 912 649 L 793 677 L 812 793
+    L 692 770 L 649 882 L 552 814 L 490 941
+    L 431 822 L 319 886 L 318 766 L 199 790
+    L 221 673 L 102 636 L 183 541 L 75 466
+    L 178 392 L 115 283 L 237 279 L 245 158
+    L 352 211 L 413 101 L 485 177 Z"/>
+
+  <!-- Pequenas incisões lembram os cortes da matriz de impressão. -->
+  <path d="M 289 306 L 326 329 M 313 269 L 350 296 M 345 239 L 378 271"
+        fill="none" stroke="#E99B3F" stroke-width="13" stroke-linecap="square"/>
+  <path d="M 721 722 L 756 748 M 748 683 L 785 706"
+        fill="none" stroke="#E99B3F" stroke-width="13" stroke-linecap="square"/>
+
+  <!-- C aberto, recortado no próprio selo. -->
+  <path fill="#251641" d="
+    M 646 376
+    A 190 190 0 1 0 646 648
+    L 578 582
+    A 106 106 0 1 1 578 442
+    Z"/>
+</svg>

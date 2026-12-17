@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">Ícone do Cacife</title>
+  <desc id="desc">Um sol-moeda vibrante inspirado na xilogravura popular brasileira, com a letra C no centro.</desc>
+  <rect width="1024" height="1024" fill="#432083"/>
+
+  <!-- Raios facetados, como uma impressão popular em xilogravura. -->
+  <g>
+    <path d="M 486.9 62.7 L 537.1 62.7 L 538.0 221.2 L 486.0 221.2 Z M 714.9 110.3 L 758.4 135.5 L 679.9 273.1 L 634.9 247.1 Z M 888.5 265.6 L 913.7 309.1 L 776.9 389.1 L 750.9 344.1 Z M 961.3 486.9 L 961.3 537.1 L 802.8 538.0 L 802.8 486.0 Z M 913.7 714.9 L 888.5 758.4 L 750.9 679.9 L 776.9 634.9 Z M 758.4 888.5 L 714.9 913.7 L 634.9 776.9 L 679.9 750.9 Z M 537.1 961.3 L 486.9 961.3 L 486.0 802.8 L 538.0 802.8 Z M 309.1 913.7 L 265.6 888.5 L 344.1 750.9 L 389.1 776.9 Z M 135.5 758.4 L 110.3 714.9 L 247.1 634.9 L 273.1 679.9 Z M 62.7 537.1 L 62.7 486.9 L 221.2 486.0 L 221.2 538.0 Z M 110.3 309.1 L 135.5 265.6 L 273.1 344.1 L 247.1 389.1 Z M 265.6 135.5 L 309.1 110.3 L 389.1 247.1 L 344.1 273.1 Z" fill="#FFC94F"/>
+    <path d="M 604.0 71.5 L 652.6 84.5 L 612.3 237.8 L 562.2 224.3 Z M 811.9 176.5 L 847.5 212.1 L 736.0 324.7 L 699.3 288.0 Z M 939.5 371.4 L 952.5 420.0 L 799.7 461.8 L 786.2 411.7 Z M 952.5 604.0 L 939.5 652.6 L 786.2 612.3 L 799.7 562.2 Z M 847.5 811.9 L 811.9 847.5 L 699.3 736.0 L 736.0 699.3 Z M 652.6 939.5 L 604.0 952.5 L 562.2 799.7 L 612.3 786.2 Z M 420.0 952.5 L 371.4 939.5 L 411.7 786.2 L 461.8 799.7 Z M 212.1 847.5 L 176.5 811.9 L 288.0 699.3 L 324.7 736.0 Z M 84.5 652.6 L 71.5 604.0 L 224.3 562.2 L 237.8 612.3 Z M 71.5 420.0 L 84.5 371.4 L 237.8 411.7 L 224.3 461.8 Z M 176.5 212.1 L 212.1 176.5 L 324.7 288.0 L 288.0 324.7 Z M 371.4 84.5 L 420.0 71.5 L 461.8 224.3 L 411.7 237.8 Z" fill="#F47B57"/>
+
+    <circle cx="512" cy="512" r="312" fill="#FFC94F" stroke="#FFF0B6" stroke-width="12"/>
+    <circle cx="512" cy="512" r="274" fill="none" stroke="#E7893B" stroke-width="5" opacity="0.58"/>
+
+    <!-- C desenhado como uma faixa contínua, para continuar legível no launcher. -->
+    <path d="M 646 378
+             A 190 190 0 1 0 646 646
+             L 592 592
+             A 113 113 0 1 1 592 432
+             Z"
+          fill="#32174F"/>
+  </g>
+</svg>
