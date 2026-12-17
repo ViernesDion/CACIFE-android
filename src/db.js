@@ -56,6 +56,10 @@ CREATE TABLE IF NOT EXISTS movimentacoes (
   forma TEXT NOT NULL CHECK (forma IN ('pix', 'dinheiro', 'debito', 'credito')),
   criado_em TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS configuracoes (
+  chave TEXT PRIMARY KEY,
+  valor TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_mov_data ON movimentacoes(data);
 CREATE INDEX IF NOT EXISTS idx_mov_conta ON movimentacoes(conta_id);
 `
@@ -126,6 +130,28 @@ async function consultar(sql, valores = []) {
 
 export async function iniciarBanco() {
   await abrir()
+}
+
+// Verdadeiro dentro do app Android; falso se a página for aberta num navegador comum.
+export function bancoDisponivel() {
+  return Capacitor.getPlatform() !== 'web'
+}
+
+// ---------------------------------------------------------------------------
+// Configurações simples (chave e valor), como o nome da pessoa
+// ---------------------------------------------------------------------------
+
+export async function lerConfiguracao(chave) {
+  const linhas = await consultar('SELECT valor FROM configuracoes WHERE chave = ?', [chave])
+  return linhas[0] ? linhas[0].valor : null
+}
+
+export async function salvarConfiguracao(chave, valor) {
+  await executar(
+    `INSERT INTO configuracoes (chave, valor) VALUES (?, ?)
+     ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor`,
+    [chave, String(valor)],
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -421,6 +447,12 @@ export async function diagnosticoDoBanco() {
   try {
     await iniciarBanco()
     passos.push('OK  banco aberto e tabelas criadas')
+
+    await salvarConfiguracao('__teste__', 'a')
+    await salvarConfiguracao('__teste__', 'b')
+    conferir('configuração salva e atualizada', 'b', await lerConfiguracao('__teste__'))
+    await executar("DELETE FROM configuracoes WHERE chave = '__teste__'")
+    conferir('configuração inexistente devolve nulo', null, await lerConfiguracao('__teste__'))
 
     instituicaoId = await criarInstituicao({ nome: '__teste_instituicao__' })
     contaId = await criarConta({ nome: '__teste_conta__', instituicaoId, saldoInicialCentavos: 10000 })

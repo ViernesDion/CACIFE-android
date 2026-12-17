@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
+import { bancoDisponivel, lerConfiguracao, salvarConfiguracao } from './db.js'
 
 const PIX = './pix-symbol.svg'
 const ACCOUNTS = ['Nubank Conta', 'Inter Reserva']
@@ -135,13 +136,13 @@ function FinancialOverview({ hidden }) {
   </section>
 }
 
-function Home({ onNew, onNavigate, recurrences, goals }) {
+function Home({ onNew, onNavigate, recurrences, goals, userName }) {
   const [hidden, setHidden] = useState(false)
   const display = (value) => hidden ? '••••••' : value
   const goal = goals[0] || initialGoals[0]
   const percent = Math.min(100, Math.round((goal.saved / goal.target) * 100))
   return <div className="page home-page">
-    <div className="welcome"><div><span className="eyebrow-pill">Outubro 2024</span><span className="microcopy">Manual / OFX</span><h1>Olá, Mariana!</h1><p>Aqui está seu panorama financeiro consolidado.</p></div><button className="icon-button elevated" onClick={() => setHidden(!hidden)} aria-label="Ocultar ou mostrar valores"><Icon name="eye" /></button></div>
+    <div className="welcome"><div><span className="eyebrow-pill">Outubro 2024</span><span className="microcopy">Manual / OFX</span><h1>Olá, {userName}!</h1><p>Aqui está seu panorama financeiro consolidado.</p></div><button className="icon-button elevated" onClick={() => setHidden(!hidden)} aria-label="Ocultar ou mostrar valores"><Icon name="eye" /></button></div>
     <section className="balance-card">
       <div className="balance-top"><span><i />Saldo total disponível</span><small>Atualizado hoje</small></div>
       <strong>{display('R$ 4.850,20')}</strong>
@@ -357,6 +358,31 @@ function BottomNav({ view, onChange, onNew }) {
   return <nav className="bottom-nav" aria-label="Navegação principal">{items.slice(0,2).map(([id, icon, label]) => <button key={id} className={view === id ? 'active' : ''} onClick={() => onChange(id)}><Icon name={icon} /><span>{label}</span></button>)}<button className="nav-add" onClick={onNew} aria-label="Nova movimentação"><Icon name="plus" size={25} /></button>{items.slice(2).map(([id, icon, label]) => <button key={id} className={view === id ? 'active' : ''} onClick={() => onChange(id)}><Icon name={icon} /><span>{label}</span></button>)}</nav>
 }
 
+function Welcome({ onDone }) {
+  const [name, setName] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const submit = async (event) => {
+    event.preventDefault()
+    const clean = name.trim()
+    if (!clean) { setError('Digite como podemos te chamar.'); return }
+    setSaving(true)
+    try { await onDone(clean) } catch (problem) { console.error(problem); setError('Não foi possível salvar agora. Tente novamente.'); setSaving(false) }
+  }
+  return <div className="welcome-screen">
+    <form className="welcome-card" onSubmit={submit}>
+      <img className="studio-logo" src="./logo-lunes-studio.svg" alt="Lunes Studio" />
+      <h1>Bem-vindo ao Cacife</h1>
+      <p>Organize seu dinheiro em um só lugar, sem planilhas e sem conectar seu banco. Para começar, como podemos te chamar?</p>
+      <Field label="Seu nome" error={error}>
+        <input value={name} onChange={(event) => { setName(event.target.value); setError('') }} placeholder="Seu primeiro nome" autoComplete="given-name" maxLength={40} />
+      </Field>
+      <Button type="submit" disabled={saving}>Continuar</Button>
+      <small>Seus dados ficam guardados apenas neste celular.</small>
+    </form>
+  </div>
+}
+
 function App() {
   const [view, setView] = useState('inicio')
   const [previousView, setPreviousView] = useState('movimentacoes')
@@ -366,6 +392,26 @@ function App() {
   const [recurrences, setRecurrences] = useStoredState('cacife-recurrences', initialRecurrences)
   const [goals, setGoals] = useStoredState('cacife-goals', initialGoals)
   const [wishes, setWishes] = useStoredState('cacife-wishes', initialWishes)
+  const [nome, setNome] = useState(undefined)
+  useEffect(() => {
+    let ativo = true
+    const carregar = async () => {
+      try {
+        const salvo = bancoDisponivel() ? await lerConfiguracao('nome') : localStorage.getItem('cacife-nome')
+        if (ativo) setNome(salvo || '')
+      } catch (problem) {
+        console.error('Falha ao ler o nome', problem)
+        if (ativo) setNome('')
+      }
+    }
+    carregar()
+    return () => { ativo = false }
+  }, [])
+  const saveName = async (valor) => {
+    if (bancoDisponivel()) await salvarConfiguracao('nome', valor)
+    else localStorage.setItem('cacife-nome', valor)
+    setNome(valor)
+  }
   const notify = (message) => { setToast(message); window.clearTimeout(window.__toastTimer); window.__toastTimer = window.setTimeout(() => setToast(''), 3200) }
   const navigate = (next) => { setView(next); window.scrollTo({ top: 0, behavior: 'smooth' }) }
   const openImport = () => { setPreviousView(view === 'importar' ? 'movimentacoes' : view); navigate('importar') }
@@ -386,10 +432,12 @@ function App() {
     setModal(null); notify(mode === 'save' ? 'Valor guardado registrado' : mode === 'goal' ? 'Meta criada com sucesso' : 'Desejo adicionado à lista')
   }
   const importItems = (items) => setTransactions((current) => [...items, ...current])
+  if (nome === undefined) return null
+  if (!nome) return <Welcome onDone={saveName} />
   return <div className="app-shell">
     <AppHeader onImport={openImport} />
     <main>
-      {view === 'inicio' && <Home onNew={() => setModal({ type: 'transaction' })} onNavigate={navigate} recurrences={recurrences} goals={goals} />}
+      {view === 'inicio' && <Home onNew={() => setModal({ type: 'transaction' })} onNavigate={navigate} recurrences={recurrences} goals={goals} userName={nome} />}
       {view === 'movimentacoes' && <Movements transactions={transactions} onNew={() => setModal({ type: 'transaction' })} onImport={openImport} />}
       {view === 'calendario' && <Calendar recurrences={recurrences} onNewRecurrence={() => setModal({ type: 'recurrence' })} />}
       {view === 'economias' && <Economies goals={goals} setGoals={setGoals} wishes={wishes} setWishes={setWishes} openModal={(type, data) => setModal({ type, data })} notify={notify} />}
