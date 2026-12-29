@@ -366,3 +366,10 @@ b.despesa { color: #b7463e; }
 .welcome-card h1 { font-size: 28px; line-height: 1.1; }
 .welcome-card p { color: var(--muted); }
 .welcome-card small { color: var(--muted); text-align: center; }
+
+.bank-badge.custom { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; font-size: 13px; font-weight: 800; color: #fff; flex: 0 0 auto; }
+
+.welcome-card .form-actions { position: static; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.welcome-card .form-actions .button { flex: 1; width: 100%; justify-content: center; }
+
+.form-grid.two { align-items: start; }

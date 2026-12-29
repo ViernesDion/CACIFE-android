@@ -203,6 +203,16 @@ export async function criarInstituicao({ nome, cor = null, icone = null }) {
   return r.lastId
 }
 
+// Devolve o id da instituição com esse nome (sem diferenciar maiúsculas de minúsculas),
+// criando-a se ainda não existir. Nome vazio devolve nulo.
+export async function obterOuCriarInstituicao(nome) {
+  const limpo = String(nome ?? '').trim()
+  if (!limpo) return null
+  const achadas = await consultar('SELECT id FROM instituicoes WHERE nome = ? COLLATE NOCASE', [limpo])
+  if (achadas[0]) return achadas[0].id
+  return criarInstituicao({ nome: limpo })
+}
+
 export async function listarInstituicoes() {
   const linhas = await consultar('SELECT * FROM instituicoes ORDER BY nome COLLATE NOCASE')
   return linhas.map(paraInstituicao)
@@ -291,6 +301,16 @@ export async function criarCategoria({ nome, tipo = 'despesa', cor = null, icone
   if (!limpo) throw new Error('Digite o nome da categoria.')
   const r = await executar('INSERT INTO categorias (nome, tipo, cor, icone) VALUES (?, ?, ?, ?)', [limpo, tipo, cor, icone])
   return r.lastId
+}
+
+// Devolve o id da categoria com esse nome (sem diferenciar maiúsculas de minúsculas),
+// criando-a se ainda não existir. Nome vazio devolve nulo.
+export async function obterOuCriarCategoria(nome, tipo = 'despesa') {
+  const limpo = String(nome ?? '').trim()
+  if (!limpo) return null
+  const achadas = await consultar('SELECT id FROM categorias WHERE nome = ? COLLATE NOCASE', [limpo])
+  if (achadas[0]) return achadas[0].id
+  return criarCategoria({ nome: limpo, tipo })
 }
 
 export async function listarCategorias() {

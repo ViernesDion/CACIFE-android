@@ -1,21 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
-import { bancoDisponivel, lerConfiguracao, salvarConfiguracao } from './db.js'
+import {
+  bancoDisponivel, centavosParaReais, criarCategoriasPadrao, criarConta, criarMovimentacao, horaAgora, hojeISO,
+  lerConfiguracao, listarCategorias, listarContas, listarInstituicoes, listarMovimentacoes,
+  obterOuCriarCategoria, obterOuCriarInstituicao, reaisParaCentavos, salvarConfiguracao,
+} from './db.js'
 
 const PIX = './pix-symbol.svg'
-const ACCOUNTS = ['Nubank Conta', 'Inter Reserva']
-const CARDS = ['Nubank Ultravioleta', 'C6 Carbon Mastercard']
-const CATEGORIES = ['Alimentação', 'Moradia', 'Transporte', 'Saúde', 'Lazer', 'Salário', 'Outros']
 
-const initialTransactions = [
-  { id: 1, description: 'Salário mensal', type: 'entrada', value: 6200, category: 'Salário', account: 'Nubank Conta', method: 'Pix', date: '2024-10-05', time: '09:00', status: 'confirmado' },
-  { id: 2, description: 'Supermercado Pão de Açúcar', type: 'despesa', value: 386.42, category: 'Alimentação', account: 'Nubank Conta', method: 'Cartão de débito', date: '2024-10-14', time: '18:32', status: 'confirmado' },
-  { id: 3, description: 'Aluguel e condomínio', type: 'despesa', value: 1850, category: 'Moradia', account: 'Nubank Conta', method: 'Pix', date: '2024-10-10', time: '08:15', status: 'confirmado' },
-  { id: 4, description: 'Farmácia', type: 'despesa', value: 94.9, category: 'Saúde', account: 'Nubank Conta', method: 'Cartão de crédito', card: 'Nubank Ultravioleta', date: '2024-10-12', time: '16:20', status: 'confirmado' },
-  { id: 5, description: 'Freelance de design', type: 'entrada', value: 850, category: 'Salário', account: 'Inter Reserva', method: 'Pix', date: '2024-10-11', time: '14:00', status: 'confirmado' },
-  { id: 6, description: 'Internet fibra óptica', type: 'despesa', value: 129.9, category: 'Moradia', account: 'Nubank Conta', method: 'Cartão de crédito', card: 'C6 Carbon Mastercard', date: '2024-10-25', time: '09:00', status: 'previsto' },
-]
 
 const initialRecurrences = [
   { id: 1, title: 'Fatura Cartão C6', type: 'despesa', value: 620, date: '2024-10-18', time: '09:00', frequency: 'Mensal', method: 'Cartão de crédito' },
@@ -48,6 +41,22 @@ function useStoredState(key, fallback) {
 
 const money = (value) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value)
 const shortDate = (value) => new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short' }).format(new Date(`${value}T12:00:00`)).replace('.', '')
+
+const METHOD_LABEL = { pix: 'Pix', dinheiro: 'Dinheiro', debito: 'Cartão de débito', credito: 'Cartão de crédito' }
+const METHOD_CODE = { 'Pix': 'pix', 'Dinheiro': 'dinheiro', 'Cartão de débito': 'debito', 'Cartão de crédito': 'credito' }
+const toTransaction = (m) => ({
+  id: m.id, description: m.descricao, type: m.tipo === 'receita' ? 'entrada' : 'despesa', cents: m.valorCentavos, value: m.valorCentavos / 100,
+  category: m.categoriaNome || 'Sem categoria', account: m.contaNome, method: METHOD_LABEL[m.forma] || m.forma, date: m.data, time: m.hora, status: 'confirmado',
+})
+const sumCents = (list, type) => list.filter((item) => item.type === type).reduce((sum, item) => sum + item.cents, 0)
+const monthLabel = (key) => {
+  const [year, month] = key.split('-').map(Number)
+  const text = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(new Date(year, month - 1, 1)).replace(' de ', ' ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+const compactMoney = (cents) => (cents === 0 ? '0' : new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 }).format(cents / 100))
+const DONUT_COLORS = ['#7c3aed', '#f97316', '#0ea5e9', '#f59e0b', '#10b981']
+const DONUT_CLASSES = ['violet', 'coral', 'blue', 'amber', 'mint']
 
 function Icon({ name, size = 20 }) {
   const paths = {
@@ -106,62 +115,81 @@ function SectionTitle({ children, aside }) {
   return <div className="section-title"><h2>{children}</h2>{aside}</div>
 }
 
-function FinancialOverview({ hidden }) {
-  const weeks = [
-    { label: '1–6', income: 46, expense: 24 },
-    { label: '7–13', income: 88, expense: 41 },
-    { label: '14–20', income: 32, expense: 70 },
-    { label: '21–27', income: 58, expense: 36 },
-    { label: '28–31', income: 72, expense: 29 },
-  ]
-  const categories = [
-    { name: 'Moradia', value: 'R$ 1.850', color: 'violet' },
-    { name: 'Alimentação', value: 'R$ 740', color: 'coral' },
-    { name: 'Transporte', value: 'R$ 410', color: 'blue' },
-    { name: 'Outros', value: 'R$ 420,80', color: 'amber' },
-  ]
+function FinancialOverview({ hidden, transactions, lastDay }) {
+  const head = <div className="analytics-head"><div><span>Leitura rápida</span><h3>Fluxo e categorias</h3></div><span className="period-chip">Este mês</span></div>
+  if (!transactions.length) return <section className="analytics-card">{head}<p style={{ color: 'var(--muted)', padding: '8px 2px 4px' }}>Registre uma movimentação para ver o fluxo e as categorias do mês.</p></section>
+  const weeks = [[1, 7], [8, 14], [15, 21], [22, 28], [29, lastDay]].filter(([from]) => from <= lastDay).map(([from, to]) => {
+    const inRange = transactions.filter((item) => { const day = Number(item.date.slice(8, 10)); return day >= from && day <= to })
+    return { label: from >= to ? `${from}` : `${from}–${to}`, income: sumCents(inRange, 'entrada'), expense: sumCents(inRange, 'despesa') }
+  })
+  const max = Math.max(1, ...weeks.flatMap((week) => [week.income, week.expense]))
+  const height = (value) => (value > 0 ? `${Math.max(4, Math.round((value / max) * 100))}%` : '0%')
+  const expenses = transactions.filter((item) => item.type === 'despesa')
+  const totalExpense = expenses.reduce((sum, item) => sum + item.cents, 0)
+  const grouped = Object.entries(expenses.reduce((result, item) => { result[item.category] = (result[item.category] || 0) + item.cents; return result }, {})).sort((a, b) => b[1] - a[1])
+  const categories = grouped.slice(0, 4).map(([name, cents]) => ({ name, cents }))
+  const rest = grouped.slice(4).reduce((sum, [, cents]) => sum + cents, 0)
+  if (rest > 0) categories.push({ name: 'Outros', cents: rest })
+  let accumulated = 0
+  const stops = categories.map((item, index) => { const from = accumulated; accumulated += (item.cents / totalExpense) * 100; return `${DONUT_COLORS[index]} ${from}% ${accumulated}%` }).join(', ')
+  const topPercent = totalExpense ? Math.round((categories[0].cents / totalExpense) * 100) : 0
   return <section className="analytics-card">
-    <div className="analytics-head"><div><span>Leitura rápida</span><h3>Fluxo e categorias</h3></div><span className="period-chip">Este mês</span></div>
+    {head}
     <div className="analytics-grid">
       <div className="weekly-chart" aria-label="Comparativo semanal de entradas e despesas">
-        <div className="chart-scale"><span>6 mil</span><span>3 mil</span><span>0</span></div>
-        <div className="bar-area">{weeks.map((week) => <div className="week-column" key={week.label}><div className="bar-pair"><i className="bar-income" style={{ height: `${week.income}%` }} /><i className="bar-expense" style={{ height: `${week.expense}%` }} /></div><span>{week.label}</span></div>)}</div>
+        <div className="chart-scale"><span>{compactMoney(max)}</span><span>{compactMoney(Math.round(max / 2))}</span><span>0</span></div>
+        <div className="bar-area">{weeks.map((week) => <div className="week-column" key={week.label}><div className="bar-pair"><i className="bar-income" style={{ height: height(week.income) }} /><i className="bar-expense" style={{ height: height(week.expense) }} /></div><span>{week.label}</span></div>)}</div>
         <div className="chart-legend"><span><i className="income-dot" />Entradas</span><span><i className="expense-dot" />Despesas</span></div>
       </div>
       <div className="category-chart">
-        <div className="donut" role="img" aria-label="Distribuição das despesas por categoria"><span><strong>{hidden ? '••' : '54%'}</strong><small>Moradia</small></span></div>
-        <div className="category-legend">{categories.map((item) => <div key={item.name}><i className={item.color} /><span>{item.name}</span><b>{hidden ? '••••' : item.value}</b></div>)}</div>
+        {totalExpense ? <>
+          <div className="donut" role="img" aria-label="Distribuição das despesas por categoria" style={{ background: `conic-gradient(${stops})` }}><span><strong>{hidden ? '••' : `${topPercent}%`}</strong><small>{categories[0].name}</small></span></div>
+          <div className="category-legend">{categories.map((item, index) => <div key={item.name}><i className={DONUT_CLASSES[index]} style={{ background: DONUT_COLORS[index] }} /><span>{item.name}</span><b>{hidden ? '••••' : centavosParaReais(item.cents)}</b></div>)}</div>
+        </> : <p style={{ color: 'var(--muted)' }}>Sem despesas neste mês.</p>}
       </div>
     </div>
   </section>
 }
 
-function Home({ onNew, onNavigate, recurrences, goals, userName }) {
+function Home({ onNew, onNavigate, recurrences, goals, userName, accounts, onAddAccount, transactions }) {
   const [hidden, setHidden] = useState(false)
   const display = (value) => hidden ? '••••••' : value
   const goal = goals[0] || initialGoals[0]
   const percent = Math.min(100, Math.round((goal.saved / goal.target) * 100))
+  const realAccounts = accounts || []
+  const totalCents = realAccounts.reduce((sum, account) => sum + account.saldoCentavos, 0)
+  const monthKey = hojeISO().slice(0, 7)
+  const [yearNow, monthNow] = monthKey.split('-').map(Number)
+  const monthTransactions = (transactions || []).filter((item) => item.date.startsWith(monthKey))
+  const incomeCents = sumCents(monthTransactions, 'entrada')
+  const expenseCents = sumCents(monthTransactions, 'despesa')
+  const leftoverCents = incomeCents - expenseCents
+  const lastDay = new Date(yearNow, monthNow, 0).getDate()
+  const monthName = new Intl.DateTimeFormat('pt-BR', { month: 'long' }).format(new Date(yearNow, monthNow - 1, 1))
   return <div className="page home-page">
-    <div className="welcome"><div><span className="eyebrow-pill">Outubro 2024</span><span className="microcopy">Manual / OFX</span><h1>Olá, {userName}!</h1><p>Aqui está seu panorama financeiro consolidado.</p></div><button className="icon-button elevated" onClick={() => setHidden(!hidden)} aria-label="Ocultar ou mostrar valores"><Icon name="eye" /></button></div>
+    <div className="welcome"><div><span className="eyebrow-pill">{monthLabel(monthKey)}</span><span className="microcopy">Manual / OFX</span><h1>Olá, {userName}!</h1><p>Aqui está seu panorama financeiro consolidado.</p></div><button className="icon-button elevated" onClick={() => setHidden(!hidden)} aria-label="Ocultar ou mostrar valores"><Icon name="eye" /></button></div>
     <section className="balance-card">
       <div className="balance-top"><span><i />Saldo total disponível</span><small>Atualizado hoje</small></div>
-      <strong>{display('R$ 4.850,20')}</strong>
-      <p>Considera Nubank e reserva líquida no Inter. Não inclui limite de crédito nem duplica valores guardados.</p>
+      <strong>{display(centavosParaReais(totalCents))}</strong>
+      <p>Soma das suas contas cadastradas. Não inclui limite de crédito nem duplica valores guardados.</p>
     </section>
-    <SectionTitle aside={<span>01 a 31 de outubro</span>}>Resumo do mês</SectionTitle>
+    <SectionTitle aside={<span>{`01 a ${lastDay} de ${monthName}`}</span>}>Resumo do mês</SectionTitle>
     <div className="summary-grid">
-      <article className="summary-card income"><span>Entradas</span><strong>{display('R$ 6.200,00')}</strong><small>Realizadas e confirmadas</small><div className="metric-line"><i /><i /><i /><i /><i /></div></article>
-      <article className="summary-card expense"><span>Despesas pagas</span><strong>{display('R$ 3.420,80')}</strong><small>Lançamentos liquidados</small><div className="metric-line"><i /><i /><i /><i /><i /></div></article>
-      <article className="summary-card leftover"><span>Sobra do mês</span><strong>{display('+ R$ 2.779,20')}</strong><small>Entradas menos despesas</small><div className="metric-line"><i /><i /><i /><i /><i /></div></article>
+      <article className="summary-card income"><span>Entradas</span><strong>{display(centavosParaReais(incomeCents))}</strong><small>Realizadas e confirmadas</small><div className="metric-line"><i /><i /><i /><i /><i /></div></article>
+      <article className="summary-card expense"><span>Despesas pagas</span><strong>{display(centavosParaReais(expenseCents))}</strong><small>Lançamentos liquidados</small><div className="metric-line"><i /><i /><i /><i /><i /></div></article>
+      <article className="summary-card leftover"><span>Sobra do mês</span><strong>{display(`${leftoverCents >= 0 ? '+' : '−'} ${centavosParaReais(Math.abs(leftoverCents))}`)}</strong><small>Entradas menos despesas</small><div className="metric-line"><i /><i /><i /><i /><i /></div></article>
     </div>
     <SectionTitle aside={<span>Valores confirmados</span>}>Visão financeira</SectionTitle>
-    <FinancialOverview hidden={hidden} />
+    <FinancialOverview hidden={hidden} transactions={monthTransactions} lastDay={lastDay} />
     <SectionTitle aside={<button className="text-button" onClick={() => onNavigate('calendario')}>Ver calendário</button>}>Próximos vencimentos</SectionTitle>
     <div className="stack">
       {recurrences.slice(0, 3).map((item) => <article className="due-row" key={item.id}><span className={`category-icon ${item.type}`}>{item.method === 'Pix' ? <PixMark /> : <Icon name="calendar" />}</span><div><strong>{item.title}</strong><small>{shortDate(item.date)} às {item.time}</small></div><div className="due-value"><strong>{display(money(item.value))}</strong><span>Previsto</span></div></article>)}
     </div>
-    <SectionTitle>Contas cadastradas</SectionTitle>
-    <div className="account-grid"><article><span className="bank-badge nubank">Nu</span><div><strong>Nubank Conta</strong><small>Conta corrente</small></div><b>{display('R$ 1.850,20')}</b></article><article><span className="bank-badge inter">In</span><div><strong>Inter Reserva</strong><small>Reserva de emergência</small></div><b>{display('R$ 3.000,00')}</b></article></div>
+    <SectionTitle aside={<button className="text-button" onClick={onAddAccount}>Adicionar conta</button>}>Contas cadastradas</SectionTitle>
+    <div className="account-grid">{realAccounts.map((account) => {
+      const label = account.instituicaoNome || account.nome
+      return <article key={account.id}><span className="bank-badge custom" style={{ background: badgeColor(label) }}>{badgeInitial(label)}</span><div><strong>{account.nome}</strong><small>{[account.instituicaoNome, accountTypeLabel(account.tipo)].filter(Boolean).join(' · ')}</small></div><b>{display(centavosParaReais(account.saldoCentavos))}</b></article>
+    })}</div>
     <SectionTitle aside={<span>Limites separados do saldo</span>}>Cartões de crédito</SectionTitle>
     <div className="card-grid"><article><span className="bank-badge uv">UV</span><div><strong>Nubank Ultravioleta</strong><small>Vence em 15 de novembro</small></div><b>R$ 1.480,50<small>Fatura aberta</small></b></article><article><span className="bank-badge c6">C6</span><div><strong>C6 Carbon Mastercard</strong><small>Vence em 18 de outubro</small></div><b>R$ 620,00<small>Fatura fechada</small></b></article></div>
     <SectionTitle aside={<button className="text-button" onClick={() => onNavigate('economias')}>Ver economias</button>}>Meta em destaque</SectionTitle>
@@ -187,7 +215,9 @@ function CategoryBars({ transactions }) {
   </section>
 }
 
-function Movements({ transactions, onNew, onImport }) {
+function Movements({ transactions, accounts, onNew, onImport }) {
+  const months = [...new Set(transactions.map((item) => item.date.slice(0, 7)))].sort().reverse()
+  const categoryNames = [...new Set(transactions.map((item) => item.category))].sort()
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [filters, setFilters] = useState({ search: '', period: 'todos', category: 'todas', account: 'todas', method: 'todas' })
   const update = (key, value) => setFilters({ ...filters, [key]: value })
@@ -203,9 +233,9 @@ function Movements({ transactions, onNew, onImport }) {
     <div className="page-title"><div><span className="eyebrow">Seu histórico</span><h1>Movimentações</h1><p>Veja tudo o que entrou e saiu das suas contas.</p></div><Button variant="icon" icon="plus" onClick={onNew} aria-label="Nova movimentação" /></div>
     <div className="search-row"><label className="search-box"><Icon name="search" /><input value={filters.search} onChange={(e) => update('search', e.target.value)} placeholder="Buscar lançamento" /></label><Button variant={filtersOpen ? 'filter active' : 'filter'} icon="filter" onClick={() => setFiltersOpen(!filtersOpen)}>Filtros</Button></div>
     {filtersOpen && <section className="filter-panel">
-      <Field label="Período"><select value={filters.period} onChange={(e) => update('period', e.target.value)}><option value="todos">Todos</option><option value="2024-10">Outubro 2024</option><option value="2024-11">Novembro 2024</option></select></Field>
-      <Field label="Categoria"><select value={filters.category} onChange={(e) => update('category', e.target.value)}><option value="todas">Todas</option>{CATEGORIES.map((item) => <option key={item}>{item}</option>)}</select></Field>
-      <Field label="Conta"><select value={filters.account} onChange={(e) => update('account', e.target.value)}><option value="todas">Todas</option>{ACCOUNTS.map((item) => <option key={item}>{item}</option>)}</select></Field>
+      <Field label="Período"><select value={filters.period} onChange={(e) => update('period', e.target.value)}><option value="todos">Todos</option>{months.map((key) => <option key={key} value={key}>{monthLabel(key)}</option>)}</select></Field>
+      <Field label="Categoria"><select value={filters.category} onChange={(e) => update('category', e.target.value)}><option value="todas">Todas</option>{categoryNames.map((item) => <option key={item}>{item}</option>)}</select></Field>
+      <Field label="Conta"><select value={filters.account} onChange={(e) => update('account', e.target.value)}><option value="todas">Todas</option>{accounts.map((item) => <option key={item.id}>{item.nome}</option>)}</select></Field>
       <Field label="Forma"><select value={filters.method} onChange={(e) => update('method', e.target.value)}><option value="todas">Todas</option>{['Pix', 'Dinheiro', 'Cartão de débito', 'Cartão de crédito'].map((item) => <option key={item}>{item}</option>)}</select></Field>
     </section>}
     <div className="movement-summary"><span><small>Entradas encontradas</small><strong>{money(filtered.filter((i) => i.type === 'entrada').reduce((sum, i) => sum + i.value, 0))}</strong></span><span><small>Despesas encontradas</small><strong>{money(filtered.filter((i) => i.type === 'despesa').reduce((sum, i) => sum + i.value, 0))}</strong></span></div>
@@ -279,7 +309,7 @@ function ImportPage({ onBack, onConfirm, notify }) {
     reader.onload = () => loadText(String(reader.result), file.name)
     reader.readAsText(file)
   }
-  const confirm = () => { onConfirm(preview); setStep(3); notify(`${preview.length} lançamentos importados com sucesso`) }
+  const confirm = async () => { try { await onConfirm(preview) } catch (problem) { console.error(problem); notify('Não foi possível importar agora. Tente novamente.'); return } setStep(3); notify(`${preview.length} lançamentos importados com sucesso`) }
   return <div className="page import-page">
     <div className="page-title"><div><button className="back-button" onClick={onBack}>‹ Voltar</button><span className="eyebrow">Importação manual</span><h1>Importar arquivo</h1><p>Traga lançamentos de OFX ou CSV. Nada é adicionado sem sua confirmação.</p></div></div>
     <div className="steps"><span className={step >= 1 ? 'active' : ''}>1 <b>Arquivo</b></span><i /><span className={step >= 2 ? 'active' : ''}>2 <b>Prévia</b></span><i /><span className={step >= 3 ? 'active' : ''}>3 <b>Concluído</b></span></div>
@@ -304,32 +334,37 @@ function EmptyState({ icon, title, text, action }) {
   return <section className="empty-state"><span><Icon name={icon} size={26} /></span><h3>{title}</h3><p>{text}</p>{action}</section>
 }
 
-function TransactionForm({ onClose, onSave, recurrenceOnly = false }) {
-  const [form, setForm] = useState({ type: recurrenceOnly ? 'despesa' : 'despesa', description: '', value: '', category: 'Alimentação', account: 'Nubank Conta', date: '2024-10-16', time: '09:00', method: 'Pix', card: 'Nubank Ultravioleta', recurring: recurrenceOnly, frequency: 'Mensal', endDate: '' })
+function TransactionForm({ onClose, onSave, accounts, categories, recurrenceOnly = false }) {
+  const [form, setForm] = useState({ type: 'despesa', description: '', value: '', category: '', accountId: accounts[0]?.id ?? '', date: hojeISO(), time: horaAgora(), method: 'Pix', recurring: recurrenceOnly, frequency: 'Mensal', endDate: '' })
   const [errors, setErrors] = useState({})
+  const [saving, setSaving] = useState(false)
   const update = (key, value) => setForm({ ...form, [key]: value })
-  const submit = (event) => {
+  const kind = form.type === 'entrada' ? 'receita' : 'despesa'
+  const suggestions = categories.filter((item) => item.tipo === 'ambos' || item.tipo === kind)
+  const submit = async (event) => {
     event.preventDefault()
     const next = {}
+    const valueCents = reaisParaCentavos(form.value)
     if (!form.description.trim()) next.description = 'Digite uma descrição.'
-    if (!form.value || Number(String(form.value).replace(',', '.')) <= 0) next.value = 'Informe um valor maior que zero.'
+    if (!(valueCents > 0)) next.value = 'Informe um valor maior que zero.'
+    if (!form.accountId) next.account = 'Escolha uma conta.'
     if (!form.date) next.date = 'Escolha uma data.'
     if (!form.time) next.time = 'Escolha um horário.'
     setErrors(next)
     if (Object.keys(next).length) return
-    onSave({ ...form, value: Number(String(form.value).replace(',', '.')) })
+    setSaving(true)
+    try { await onSave({ ...form, valueCents, value: valueCents / 100 }) } finally { setSaving(false) }
   }
   return <Modal title={recurrenceOnly ? 'Nova recorrência' : 'Nova movimentação'} subtitle={recurrenceOnly ? 'Programe um lembrete, sem débito automático.' : 'Registro manual, sem vínculo bancário.'} onClose={onClose}>
     <form className="form" onSubmit={submit}>
       {!recurrenceOnly && <div className="type-switch"><button type="button" className={form.type === 'despesa' ? 'active expense' : ''} onClick={() => update('type', 'despesa')}>Despesa</button><button type="button" className={form.type === 'entrada' ? 'active income' : ''} onClick={() => update('type', 'entrada')}>Entrada</button></div>}
       <div className="form-grid two"><Field label="Descrição" error={errors.description}><input value={form.description} onChange={(e) => update('description', e.target.value)} placeholder="Ex.: Mercado da semana" /></Field><Field label="Valor" error={errors.value}><div className="money-input"><span>R$</span><input inputMode="decimal" value={form.value} onChange={(e) => update('value', e.target.value.replace(/[^0-9,.]/g, ''))} placeholder="0,00" /></div></Field></div>
-      <div className="form-grid two"><Field label="Categoria"><select value={form.category} onChange={(e) => update('category', e.target.value)}>{CATEGORIES.map((item) => <option key={item}>{item}</option>)}</select></Field><Field label="Conta"><select value={form.account} onChange={(e) => update('account', e.target.value)}>{ACCOUNTS.map((item) => <option key={item}>{item}</option>)}</select></Field></div>
+      <div className="form-grid two"><Field label="Categoria (opcional)" hint="Escolha uma da lista ou digite uma nova."><input list="categories-list" value={form.category} onChange={(e) => update('category', e.target.value)} placeholder="Ex.: Alimentação" maxLength={40} /><datalist id="categories-list">{suggestions.map((item) => <option key={item.id} value={item.nome} />)}</datalist></Field><Field label="Conta" error={errors.account}><select value={form.accountId} onChange={(e) => update('accountId', Number(e.target.value))}>{accounts.map((item) => <option key={item.id} value={item.id}>{item.nome}</option>)}</select></Field></div>
       <div className="form-grid two"><Field label="Data" error={errors.date}><input type="date" value={form.date} onChange={(e) => update('date', e.target.value)} /></Field><Field label="Hora" error={errors.time}><input type="time" value={form.time} onChange={(e) => update('time', e.target.value)} /></Field></div>
       <fieldset className="payment-field"><legend>Forma de movimentação</legend><div className="payment-grid">{['Pix', 'Dinheiro', 'Cartão de débito', 'Cartão de crédito'].map((method) => <button type="button" key={method} className={form.method === method ? 'active' : ''} onClick={() => update('method', method)}>{method === 'Pix' ? <PixMark /> : <Icon name={method === 'Dinheiro' ? 'wallet' : 'list'} />}{method}</button>)}</div></fieldset>
-      {form.method === 'Cartão de crédito' && <Field label="Cartão usado" hint="A compra será incluída na fatura escolhida."><select value={form.card} onChange={(e) => update('card', e.target.value)}>{CARDS.map((item) => <option key={item}>{item}</option>)}</select></Field>}
       {!recurrenceOnly && <label className="toggle-row"><div><strong>Repetir movimentação</strong><small>Crie lembretes para os próximos lançamentos</small></div><input type="checkbox" checked={form.recurring} onChange={(e) => update('recurring', e.target.checked)} /><i /></label>}
       {(form.recurring || recurrenceOnly) && <section className="recurrence-box"><div className="form-grid two"><Field label="Frequência"><select value={form.frequency} onChange={(e) => update('frequency', e.target.value)}><option>Semanal</option><option>Mensal</option><option>Anual</option></select></Field><Field label="Termina em (opcional)"><input type="date" value={form.endDate} onChange={(e) => update('endDate', e.target.value)} /></Field></div><p>Você receberá apenas um lembrete. Nenhum pagamento será feito automaticamente.</p></section>}
-      <div className="form-actions"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">{recurrenceOnly ? 'Criar recorrência' : 'Salvar movimentação'}</Button></div>
+      <div className="form-actions"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={saving}>{recurrenceOnly ? 'Criar recorrência' : 'Salvar movimentação'}</Button></div>
     </form>
   </Modal>
 }
@@ -356,6 +391,48 @@ function SimpleForm({ mode, goal, onClose, onSave }) {
 function BottomNav({ view, onChange, onNew }) {
   const items = [['inicio', 'home', 'Início'], ['movimentacoes', 'list', 'Movimentos'], ['calendario', 'calendar', 'Calendário'], ['economias', 'savings', 'Economias']]
   return <nav className="bottom-nav" aria-label="Navegação principal">{items.slice(0,2).map(([id, icon, label]) => <button key={id} className={view === id ? 'active' : ''} onClick={() => onChange(id)}><Icon name={icon} /><span>{label}</span></button>)}<button className="nav-add" onClick={onNew} aria-label="Nova movimentação"><Icon name="plus" size={25} /></button>{items.slice(2).map(([id, icon, label]) => <button key={id} className={view === id ? 'active' : ''} onClick={() => onChange(id)}><Icon name={icon} /><span>{label}</span></button>)}</nav>
+}
+
+const ACCOUNT_TYPES = [['corrente', 'Conta corrente'], ['poupanca', 'Poupança'], ['carteira', 'Carteira / dinheiro'], ['investimento', 'Investimentos'], ['outro', 'Outro']]
+const accountTypeLabel = (type) => (ACCOUNT_TYPES.find(([id]) => id === type) || [null, 'Conta'])[1]
+const BADGE_COLORS = ['#7c3aed', '#0ea5e9', '#f97316', '#10b981', '#ec4899', '#6366f1', '#14b8a6', '#f59e0b']
+const badgeColor = (text) => { let hash = 0; for (const char of text) hash = (hash * 31 + char.charCodeAt(0)) >>> 0; return BADGE_COLORS[hash % BADGE_COLORS.length] }
+const badgeInitial = (text) => { const words = text.trim().split(/\s+/).filter((word) => word && !['de', 'da', 'do', 'das', 'dos', 'e'].includes(word.toLowerCase())); if (!words.length) return '?'; const letters = words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2); return letters.charAt(0).toUpperCase() + letters.slice(1) }
+
+function AccountForm({ institutions, submitLabel = 'Salvar conta', onCancel, onSave }) {
+  const [data, setData] = useState({ name: '', institution: '', type: 'corrente', balance: '' })
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const set = (key) => (event) => { setData({ ...data, [key]: event.target.value }); setError('') }
+  const submit = async (event) => {
+    event.preventDefault()
+    const name = data.name.trim()
+    if (!name) { setError('Digite um nome para a conta.'); return }
+    const raw = data.balance.trim()
+    const balanceCents = raw ? reaisParaCentavos(raw) : 0
+    if (Number.isNaN(balanceCents) || balanceCents < 0) { setError('Digite um saldo válido, como 1.250,00.'); return }
+    setSaving(true)
+    try { await onSave({ name, institution: data.institution.trim(), type: data.type, balanceCents }) } catch (problem) { console.error(problem); setError('Não foi possível salvar agora. Tente novamente.'); setSaving(false) }
+  }
+  return <form className="form" onSubmit={submit}>
+    <Field label="Nome da conta"><input value={data.name} onChange={set('name')} placeholder="Ex.: Conta principal" maxLength={40} /></Field>
+    <Field label="Banco ou instituição (opcional)" hint="Escreva o nome que quiser, não precisa estar em nenhuma lista.">
+      <input list="institutions-list" value={data.institution} onChange={set('institution')} placeholder="Ex.: Nubank, Caixa, cooperativa" maxLength={40} />
+      <datalist id="institutions-list">{institutions.map((item) => <option key={item.id} value={item.nome} />)}</datalist>
+    </Field>
+    <Field label="Tipo"><select value={data.type} onChange={set('type')}>{ACCOUNT_TYPES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field>
+    <Field label="Saldo atual" hint="Quanto há nessa conta hoje. Pode deixar em branco se for zero."><input inputMode="decimal" value={data.balance} onChange={set('balance')} placeholder="0,00" /></Field>
+    {error && <p className="form-error">{error}</p>}
+    <div className="form-actions">{onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancelar</Button>}<Button type="submit" disabled={saving}>{submitLabel}</Button></div>
+  </form>
+}
+
+function FirstAccount({ userName, institutions, onSave }) {
+  return <div className="welcome-screen"><div className="welcome-card">
+    <h1>Prazer, {userName}!</h1>
+    <p>Vamos criar a sua primeira conta. Pode ser a que você mais usa, e depois você adiciona as outras.</p>
+    <AccountForm institutions={institutions} submitLabel="Criar conta e começar" onSave={onSave} />
+  </div></div>
 }
 
 function Welcome({ onDone }) {
@@ -388,7 +465,8 @@ function App() {
   const [previousView, setPreviousView] = useState('movimentacoes')
   const [modal, setModal] = useState(null)
   const [toast, setToast] = useState('')
-  const [transactions, setTransactions] = useStoredState('cacife-transactions', initialTransactions)
+  const [transactions, setTransactions] = useState([])
+  const [categorias, setCategorias] = useState([])
   const [recurrences, setRecurrences] = useStoredState('cacife-recurrences', initialRecurrences)
   const [goals, setGoals] = useStoredState('cacife-goals', initialGoals)
   const [wishes, setWishes] = useStoredState('cacife-wishes', initialWishes)
@@ -407,6 +485,33 @@ function App() {
     carregar()
     return () => { ativo = false }
   }, [])
+  const [contas, setContas] = useState(undefined)
+  const [instituicoes, setInstituicoes] = useState([])
+  const recarregarContas = async () => {
+    setContas(await listarContas())
+    setInstituicoes(await listarInstituicoes())
+  }
+  const recarregarMovimentacoes = async () => {
+    setTransactions((await listarMovimentacoes({ limite: 5000 })).map(toTransaction))
+    setCategorias(await listarCategorias())
+  }
+  const recarregarTudo = async () => {
+    await recarregarContas()
+    await recarregarMovimentacoes()
+  }
+  useEffect(() => {
+    if (!nome) return
+    if (!bancoDisponivel()) { setContas(null); return }
+    recarregarTudo().catch((problem) => { console.error('Falha ao ler os dados', problem); setContas(null) })
+  }, [nome])
+  const saveAccount = async ({ name, institution, type, balanceCents }) => {
+    const institutionId = await obterOuCriarInstituicao(institution)
+    await criarConta({ nome: name, instituicaoId: institutionId, tipo: type, saldoInicialCentavos: balanceCents })
+    await criarCategoriasPadrao()
+    await recarregarTudo()
+    setModal(null)
+    notify('Conta criada com sucesso')
+  }
   const saveName = async (valor) => {
     if (bancoDisponivel()) await salvarConfiguracao('nome', valor)
     else localStorage.setItem('cacife-nome', valor)
@@ -415,9 +520,17 @@ function App() {
   const notify = (message) => { setToast(message); window.clearTimeout(window.__toastTimer); window.__toastTimer = window.setTimeout(() => setToast(''), 3200) }
   const navigate = (next) => { setView(next); window.scrollTo({ top: 0, behavior: 'smooth' }) }
   const openImport = () => { setPreviousView(view === 'importar' ? 'movimentacoes' : view); navigate('importar') }
-  const saveTransaction = (form) => {
-    const item = { ...form, id: Date.now(), status: 'confirmado' }
-    setTransactions((current) => [item, ...current])
+  const saveTransaction = async (form) => {
+    try {
+      const kind = form.type === 'entrada' ? 'receita' : 'despesa'
+      const categoriaId = await obterOuCriarCategoria(form.category, kind)
+      await criarMovimentacao({ descricao: form.description.trim(), valorCentavos: form.valueCents, tipo: kind, contaId: form.accountId, categoriaId, data: form.date, hora: form.time, forma: METHOD_CODE[form.method] })
+      await recarregarTudo()
+    } catch (problem) {
+      console.error(problem)
+      notify('Não foi possível salvar a movimentação. Tente novamente.')
+      return
+    }
     if (form.recurring) setRecurrences((current) => [{ id: Date.now(), title: form.description, type: form.type, value: form.value, date: form.date, time: form.time, frequency: form.frequency, method: form.method }, ...current])
     setModal(null); notify(form.recurring ? 'Movimentação e recorrência salvas' : 'Movimentação salva com sucesso')
   }
@@ -431,21 +544,35 @@ function App() {
     if (mode === 'save') setGoals((current) => current.map((item) => item.id === modal.data.id ? { ...item, saved: item.saved + Number(String(data.value).replace(',', '.')) } : item))
     setModal(null); notify(mode === 'save' ? 'Valor guardado registrado' : mode === 'goal' ? 'Meta criada com sucesso' : 'Desejo adicionado à lista')
   }
-  const importItems = (items) => setTransactions((current) => [...items, ...current])
+  const importItems = async (items) => {
+    const byName = new Map((contas || []).map((conta) => [conta.nome.toLowerCase(), conta.id]))
+    const defaultAccount = contas[0].id
+    for (const item of items) {
+      const kind = item.type === 'entrada' ? 'receita' : 'despesa'
+      const valueCents = reaisParaCentavos(item.value)
+      if (!(valueCents > 0)) continue
+      const categoriaId = await obterOuCriarCategoria(item.category, kind)
+      await criarMovimentacao({ descricao: item.description, valorCentavos: valueCents, tipo: kind, contaId: byName.get(String(item.account || '').toLowerCase()) ?? defaultAccount, categoriaId, data: item.date, hora: item.time || '12:00', forma: METHOD_CODE[item.method] || (kind === 'despesa' ? 'debito' : 'pix') })
+    }
+    await recarregarTudo()
+  }
   if (nome === undefined) return null
   if (!nome) return <Welcome onDone={saveName} />
+  if (contas === undefined) return null
+  if (contas !== null && contas.length === 0) return <FirstAccount userName={nome} institutions={instituicoes} onSave={saveAccount} />
   return <div className="app-shell">
     <AppHeader onImport={openImport} />
     <main>
-      {view === 'inicio' && <Home onNew={() => setModal({ type: 'transaction' })} onNavigate={navigate} recurrences={recurrences} goals={goals} userName={nome} />}
-      {view === 'movimentacoes' && <Movements transactions={transactions} onNew={() => setModal({ type: 'transaction' })} onImport={openImport} />}
+      {view === 'inicio' && <Home onNew={() => setModal({ type: 'transaction' })} onNavigate={navigate} recurrences={recurrences} goals={goals} userName={nome} accounts={contas} onAddAccount={() => setModal({ type: 'account' })} transactions={transactions} />}
+      {view === 'movimentacoes' && <Movements transactions={transactions} accounts={contas || []} onNew={() => setModal({ type: 'transaction' })} onImport={openImport} />}
       {view === 'calendario' && <Calendar recurrences={recurrences} onNewRecurrence={() => setModal({ type: 'recurrence' })} />}
       {view === 'economias' && <Economies goals={goals} setGoals={setGoals} wishes={wishes} setWishes={setWishes} openModal={(type, data) => setModal({ type, data })} notify={notify} />}
       {view === 'importar' && <ImportPage onBack={() => navigate(previousView === 'inicio' ? 'movimentacoes' : previousView)} onConfirm={importItems} notify={notify} />}
     </main>
     {view !== 'importar' && <BottomNav view={view} onChange={navigate} onNew={() => setModal({ type: 'transaction' })} />}
-    {modal?.type === 'transaction' && <TransactionForm onClose={() => setModal(null)} onSave={saveTransaction} />}
-    {modal?.type === 'recurrence' && <TransactionForm recurrenceOnly onClose={() => setModal(null)} onSave={saveRecurrence} />}
+    {modal?.type === 'account' && <Modal title="Nova conta" onClose={() => setModal(null)}><AccountForm institutions={instituicoes} onCancel={() => setModal(null)} onSave={saveAccount} /></Modal>}
+    {modal?.type === 'transaction' && <TransactionForm accounts={contas || []} categories={categorias} onClose={() => setModal(null)} onSave={saveTransaction} />}
+    {modal?.type === 'recurrence' && <TransactionForm recurrenceOnly accounts={contas || []} categories={categorias} onClose={() => setModal(null)} onSave={saveRecurrence} />}
     {['goal', 'wish', 'save'].includes(modal?.type) && <SimpleForm mode={modal.type} goal={modal.data} onClose={() => setModal(null)} onSave={(data) => saveSimple(modal.type, data)} />}
     <Toast message={toast} />
   </div>
