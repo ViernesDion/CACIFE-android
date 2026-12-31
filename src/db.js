@@ -13,6 +13,9 @@ import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite'
 const NOME_DO_BANCO = 'cacife'
 const VERSAO_DO_ESQUEMA = 1
 
+// Erros com mensagem pronta para mostrar à pessoa (os demais são erros técnicos).
+export class ErroCacife extends Error {}
+
 export const FORMAS_DE_MOVIMENTACAO = ['pix', 'dinheiro', 'debito', 'credito']
 export const TIPOS_DE_MOVIMENTACAO = ['receita', 'despesa']
 
@@ -60,6 +63,31 @@ CREATE TABLE IF NOT EXISTS configuracoes (
   chave TEXT PRIMARY KEY,
   valor TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS metas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nome TEXT NOT NULL,
+  objetivo_centavos INTEGER NOT NULL CHECK (objetivo_centavos > 0),
+  prazo TEXT,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS aportes_meta (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  meta_id INTEGER NOT NULL REFERENCES metas(id) ON DELETE CASCADE,
+  conta_id INTEGER NOT NULL REFERENCES contas(id) ON DELETE RESTRICT,
+  valor_centavos INTEGER NOT NULL CHECK (valor_centavos <> 0),
+  data TEXT NOT NULL,
+  hora TEXT NOT NULL DEFAULT '00:00',
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS desejos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nome TEXT NOT NULL,
+  valor_centavos INTEGER NOT NULL CHECK (valor_centavos > 0),
+  prioridade TEXT NOT NULL DEFAULT 'media' CHECK (prioridade IN ('alta', 'media', 'baixa')),
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_aporte_meta ON aportes_meta(meta_id);
+CREATE INDEX IF NOT EXISTS idx_aporte_conta ON aportes_meta(conta_id);
 CREATE INDEX IF NOT EXISTS idx_mov_data ON movimentacoes(data);
 CREATE INDEX IF NOT EXISTS idx_mov_conta ON movimentacoes(conta_id);
 `
@@ -242,6 +270,8 @@ SELECT c.*, i.nome AS instituicao_nome,
   c.saldo_inicial_centavos + COALESCE((
     SELECT SUM(CASE WHEN m.tipo = 'receita' THEN m.valor_centavos ELSE -m.valor_centavos END)
     FROM movimentacoes m WHERE m.conta_id = c.id
+  ), 0) - COALESCE((
+    SELECT SUM(a.valor_centavos) FROM aportes_meta a WHERE a.conta_id = c.id
   ), 0) AS saldo_centavos
 FROM contas c
 LEFT JOIN instituicoes i ON i.id = c.instituicao_id
@@ -278,7 +308,10 @@ export async function atualizarConta({ id, nome, instituicaoId = null, tipo = 'c
 }
 
 export async function excluirConta(id) {
-  const [{ total }] = await consultar('SELECT COUNT(*) AS total FROM movimentacoes WHERE conta_id = ?', [id])
+  const [{ total }] = await consultar(
+    `SELECT (SELECT COUNT(*) FROM movimentacoes WHERE conta_id = ?) + (SELECT COUNT(*) FROM aportes_meta WHERE conta_id = ?) AS total`,
+    [id, id],
+  )
   if (total > 0) {
     throw new Error('Esta conta tem movimentações. Apague ou mova as movimentações antes de excluí-la.')
   }
@@ -407,6 +440,109 @@ export async function listarMovimentacoes(filtros = {}) {
     [...valores, filtros.limite ?? 500],
   )
   return linhas.map(paraMovimentacao)
+}
+
+// ---------------------------------------------------------------------------
+// Metas de economia: o valor guardado SAI do saldo da conta
+// ---------------------------------------------------------------------------
+
+const paraMeta = (l) => ({
+  id: l.id,
+  nome: l.nome,
+  objetivoCentavos: l.objetivo_centavos,
+  prazo: l.prazo ?? null,
+  guardadoCentavos: l.guardado_centavos,
+})
+
+function validarMeta({ nome, objetivoCentavos }) {
+  if (!String(nome ?? '').trim()) throw new ErroCacife('Digite o nome da meta.')
+  if (!Number.isInteger(objetivoCentavos) || objetivoCentavos <= 0) {
+    throw new ErroCacife('Informe um valor de objetivo maior que zero.')
+  }
+}
+
+export async function criarMeta({ nome, objetivoCentavos, prazo = null }) {
+  validarMeta({ nome, objetivoCentavos })
+  const r = await executar('INSERT INTO metas (nome, objetivo_centavos, prazo) VALUES (?, ?, ?)', [nome.trim(), objetivoCentavos, prazo || null])
+  return r.lastId
+}
+
+export async function atualizarMeta({ id, nome, objetivoCentavos, prazo = null }) {
+  validarMeta({ nome, objetivoCentavos })
+  await executar('UPDATE metas SET nome = ?, objetivo_centavos = ?, prazo = ? WHERE id = ?', [nome.trim(), objetivoCentavos, prazo || null, id])
+}
+
+export async function listarMetas() {
+  const linhas = await consultar(
+    `SELECT m.*, COALESCE((SELECT SUM(a.valor_centavos) FROM aportes_meta a WHERE a.meta_id = m.id), 0) AS guardado_centavos
+     FROM metas m
+     ORDER BY m.prazo IS NULL, m.prazo, m.id`,
+  )
+  return linhas.map(paraMeta)
+}
+
+// Apagar a meta também apaga os aportes dela, e o dinheiro volta ao saldo das contas de onde saiu.
+export async function excluirMeta(id) {
+  await executar('DELETE FROM metas WHERE id = ?', [id])
+}
+
+// valorCentavos positivo = guardar (sai da conta); negativo = retirar (volta para a conta).
+export async function registrarAporte({ metaId, contaId, valorCentavos, data = hojeISO(), hora = horaAgora() }) {
+  if (!Number.isInteger(valorCentavos) || valorCentavos === 0) throw new ErroCacife('Informe um valor maior que zero.')
+  const conta = await buscarConta(contaId)
+  if (!conta) throw new ErroCacife('Escolha uma conta.')
+  const [meta] = await consultar(
+    'SELECT COALESCE((SELECT SUM(valor_centavos) FROM aportes_meta WHERE meta_id = ?), 0) AS guardado FROM metas WHERE id = ?',
+    [metaId, metaId],
+  )
+  if (!meta) throw new ErroCacife('Meta não encontrada.')
+  if (valorCentavos > 0 && conta.saldoCentavos < valorCentavos) {
+    throw new ErroCacife(`Saldo insuficiente nessa conta. Disponível: ${centavosParaReais(conta.saldoCentavos)}.`)
+  }
+  if (valorCentavos < 0 && meta.guardado < -valorCentavos) {
+    throw new ErroCacife(`Esse valor é maior do que o guardado na meta (${centavosParaReais(meta.guardado)}).`)
+  }
+  const r = await executar(
+    'INSERT INTO aportes_meta (meta_id, conta_id, valor_centavos, data, hora) VALUES (?, ?, ?, ?, ?)',
+    [metaId, contaId, valorCentavos, data, hora],
+  )
+  return r.lastId
+}
+
+// ---------------------------------------------------------------------------
+// Lista de desejos
+// ---------------------------------------------------------------------------
+
+export const PRIORIDADES = ['alta', 'media', 'baixa']
+
+const paraDesejo = (l) => ({ id: l.id, nome: l.nome, valorCentavos: l.valor_centavos, prioridade: l.prioridade })
+
+function validarDesejo({ nome, valorCentavos, prioridade }) {
+  if (!String(nome ?? '').trim()) throw new ErroCacife('Digite o nome do item.')
+  if (!Number.isInteger(valorCentavos) || valorCentavos <= 0) throw new ErroCacife('Informe um valor maior que zero.')
+  if (!PRIORIDADES.includes(prioridade)) throw new ErroCacife('Escolha a prioridade.')
+}
+
+export async function criarDesejo({ nome, valorCentavos, prioridade = 'media' }) {
+  validarDesejo({ nome, valorCentavos, prioridade })
+  const r = await executar('INSERT INTO desejos (nome, valor_centavos, prioridade) VALUES (?, ?, ?)', [nome.trim(), valorCentavos, prioridade])
+  return r.lastId
+}
+
+export async function atualizarDesejo({ id, nome, valorCentavos, prioridade }) {
+  validarDesejo({ nome, valorCentavos, prioridade })
+  await executar('UPDATE desejos SET nome = ?, valor_centavos = ?, prioridade = ? WHERE id = ?', [nome.trim(), valorCentavos, prioridade, id])
+}
+
+export async function listarDesejos() {
+  const linhas = await consultar(
+    `SELECT * FROM desejos ORDER BY CASE prioridade WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END, id`,
+  )
+  return linhas.map(paraDesejo)
+}
+
+export async function excluirDesejo(id) {
+  await executar('DELETE FROM desejos WHERE id = ?', [id])
 }
 
 // ---------------------------------------------------------------------------

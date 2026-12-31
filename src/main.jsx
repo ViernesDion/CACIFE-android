@@ -5,6 +5,7 @@ import {
   bancoDisponivel, centavosParaReais, criarCategoriasPadrao, criarConta, criarMovimentacao, horaAgora, hojeISO,
   lerConfiguracao, listarCategorias, listarContas, listarInstituicoes, listarMovimentacoes,
   obterOuCriarCategoria, obterOuCriarInstituicao, reaisParaCentavos, salvarConfiguracao,
+  atualizarDesejo, atualizarMeta, criarDesejo, criarMeta, excluirDesejo, excluirMeta, listarDesejos, listarMetas, registrarAporte, ErroCacife,
 } from './db.js'
 
 const PIX = './pix-symbol.svg'
@@ -17,8 +18,6 @@ const initialRecurrences = [
   { id: 4, title: 'Salário mensal', type: 'entrada', value: 6200, date: '2024-11-05', time: '09:00', frequency: 'Mensal', method: 'Pix' },
 ]
 
-const initialGoals = [{ id: 1, name: 'Viagem de fim de ano', target: 6000, saved: 4200, deadline: '2024-12-15' }]
-const initialWishes = [{ id: 1, name: 'Fone com cancelamento de ruído', value: 1299, priority: 'Média' }]
 
 function useStoredState(key, fallback) {
   const [value, setValue] = useState(() => {
@@ -154,8 +153,8 @@ function FinancialOverview({ hidden, transactions, lastDay }) {
 function Home({ onNew, onNavigate, recurrences, goals, userName, accounts, onAddAccount, transactions }) {
   const [hidden, setHidden] = useState(false)
   const display = (value) => hidden ? '••••••' : value
-  const goal = goals[0] || initialGoals[0]
-  const percent = Math.min(100, Math.round((goal.saved / goal.target) * 100))
+  const goal = goals[0]
+  const percent = goal ? Math.min(100, Math.round((goal.savedCents / goal.targetCents) * 100)) : 0
   const realAccounts = accounts || []
   const totalCents = realAccounts.reduce((sum, account) => sum + account.saldoCentavos, 0)
   const monthKey = hojeISO().slice(0, 7)
@@ -171,7 +170,7 @@ function Home({ onNew, onNavigate, recurrences, goals, userName, accounts, onAdd
     <section className="balance-card">
       <div className="balance-top"><span><i />Saldo total disponível</span><small>Atualizado hoje</small></div>
       <strong>{display(centavosParaReais(totalCents))}</strong>
-      <p>Soma das suas contas cadastradas. Não inclui limite de crédito nem duplica valores guardados.</p>
+      <p>Soma das suas contas. Não inclui o que está guardado em metas nem o limite de crédito.</p>
     </section>
     <SectionTitle aside={<span>{`01 a ${lastDay} de ${monthName}`}</span>}>Resumo do mês</SectionTitle>
     <div className="summary-grid">
@@ -193,7 +192,7 @@ function Home({ onNew, onNavigate, recurrences, goals, userName, accounts, onAdd
     <SectionTitle aside={<span>Limites separados do saldo</span>}>Cartões de crédito</SectionTitle>
     <div className="card-grid"><article><span className="bank-badge uv">UV</span><div><strong>Nubank Ultravioleta</strong><small>Vence em 15 de novembro</small></div><b>R$ 1.480,50<small>Fatura aberta</small></b></article><article><span className="bank-badge c6">C6</span><div><strong>C6 Carbon Mastercard</strong><small>Vence em 18 de outubro</small></div><b>R$ 620,00<small>Fatura fechada</small></b></article></div>
     <SectionTitle aside={<button className="text-button" onClick={() => onNavigate('economias')}>Ver economias</button>}>Meta em destaque</SectionTitle>
-    <article className="goal-card"><div className="goal-head"><span className="goal-icon"><Icon name="target" /></span><div><strong>{goal.name}</strong><small>Objetivo: {money(goal.target)}</small></div><b>{percent}%</b></div><div className="progress"><i style={{ width: `${percent}%` }} /></div><div className="goal-values"><span>Guardado: <b>{money(goal.saved)}</b></span><span>Faltam: <b>{money(Math.max(0, goal.target - goal.saved))}</b></span></div></article>
+    {goal ? <article className="goal-card"><div className="goal-head"><span className="goal-icon"><Icon name="target" /></span><div><strong>{goal.name}</strong><small>Objetivo: {money(goal.target)}</small></div><b>{percent}%</b></div><div className="progress"><i style={{ width: `${percent}%` }} /></div><div className="goal-values"><span>Guardado: <b>{money(goal.saved)}</b></span><span>Faltam: <b>{money(Math.max(0, goal.target - goal.saved))}</b></span></div></article> : <article className="goal-card"><p style={{ color: 'var(--muted)' }}>Você ainda não tem metas. <button className="text-button" onClick={() => onNavigate('economias')}>Criar uma meta</button></p></article>}
     <Button className="home-add" icon="plus" onClick={onNew}>Adicionar movimentação manual</Button>
   </div>
 }
@@ -210,7 +209,7 @@ function CategoryBars({ transactions }) {
   }, {})).sort((a, b) => b[1] - a[1]).slice(0, 5)
   const max = Math.max(...totals.map(([, value]) => value), 1)
   return <section className="category-bars-card">
-    <div className="analytics-head"><div><span>Onde você mais gastou</span><h3>Despesas por categoria</h3></div><span className="period-chip">{totals.length} categorias</span></div>
+    <div className="analytics-head"><div><span>Onde você mais gastou</span><h3>Despesas por categoria</h3></div><span className="period-chip">{totals.length === 1 ? '1 categoria' : `${totals.length} categorias`}</span></div>
     <div className="category-bars">{totals.map(([name, value], index) => <div className="category-bar-row" key={name}><div><span><i className={colors[index]} />{name}</span><b>{money(value)}</b></div><span className="bar-track"><i className={colors[index]} style={{ width: `${Math.max(8, value / max * 100)}%` }} /></span></div>)}</div>
   </section>
 }
@@ -240,7 +239,7 @@ function Movements({ transactions, accounts, onNew, onImport }) {
     </section>}
     <div className="movement-summary"><span><small>Entradas encontradas</small><strong>{money(filtered.filter((i) => i.type === 'entrada').reduce((sum, i) => sum + i.value, 0))}</strong></span><span><small>Despesas encontradas</small><strong>{money(filtered.filter((i) => i.type === 'despesa').reduce((sum, i) => sum + i.value, 0))}</strong></span></div>
     <CategoryBars transactions={filtered} />
-    <SectionTitle aside={<Button variant="quiet" icon="upload" onClick={onImport}>Importar arquivo</Button>}>{filtered.length} lançamentos</SectionTitle>
+    <SectionTitle aside={<Button variant="quiet" icon="upload" onClick={onImport}>Importar arquivo</Button>}>{filtered.length === 1 ? '1 lançamento' : `${filtered.length} lançamentos`}</SectionTitle>
     <div className="transaction-list">{filtered.length ? filtered.map((item) => <TransactionRow key={item.id} transaction={item} />) : <EmptyState icon="search" title="Nenhum lançamento encontrado" text="Tente limpar os filtros ou cadastre uma nova movimentação." action={<Button onClick={onNew}>Nova movimentação</Button>} />}</div>
   </div>
 }
@@ -256,25 +255,26 @@ function Calendar({ recurrences, onNewRecurrence }) {
   </div>
 }
 
-function Economies({ goals, setGoals, wishes, setWishes, openModal, notify }) {
+function Economies({ goals, wishes, openModal, onDeleteGoal, onDeleteWish }) {
   const [tab, setTab] = useState('metas')
-  const addSaved = (goal) => openModal('save', goal)
-  const totalSaved = goals.reduce((sum, goal) => sum + goal.saved, 0)
-  const totalTarget = goals.reduce((sum, goal) => sum + goal.target, 0)
-  const totalPercentage = totalTarget ? Math.min(100, Math.round(totalSaved / totalTarget * 100)) : 0
+  const totalSavedCents = goals.reduce((sum, goal) => sum + goal.savedCents, 0)
+  const totalTargetCents = goals.reduce((sum, goal) => sum + goal.targetCents, 0)
+  const totalPercentage = totalTargetCents ? Math.min(100, Math.round((totalSavedCents / totalTargetCents) * 100)) : 0
+  const linkStyle = { padding: 0, fontSize: 'inherit', minHeight: 0 }
+  const dangerStyle = { ...linkStyle, color: '#b42318' }
   return <div className="page">
     <div className="page-title"><div><span className="eyebrow">Planos que cabem na vida</span><h1>Economias</h1><p>Separe seus objetivos do que você deseja comprar.</p></div></div>
     <div className="segmented"><button className={tab === 'metas' ? 'active' : ''} onClick={() => setTab('metas')}><Icon name="target" />Metas</button><button className={tab === 'desejos' ? 'active' : ''} onClick={() => setTab('desejos')}><Icon name="gift" />Lista de desejos</button></div>
     {tab === 'metas' ? <>
-      <div className="economy-hero"><div><span>Guardado em metas</span><strong>{money(totalSaved)}</strong><small>Esse valor já faz parte do saldo das suas contas.</small></div><div className="economy-ring" style={{ '--progress': `${totalPercentage * 3.6}deg` }}><span>{totalPercentage}%</span></div></div>
+      <div className="economy-hero"><div><span>Guardado em metas</span><strong>{money(totalSavedCents / 100)}</strong><small>Esse valor já saiu do saldo das suas contas.</small></div><div className="economy-ring" style={{ '--progress': `${totalPercentage * 3.6}deg` }}><span>{totalPercentage}%</span></div></div>
       <SectionTitle aside={<button className="text-button" onClick={() => openModal('goal')}>+ Adicionar meta</button>}>Suas metas</SectionTitle>
       <div className="stack">{goals.length ? goals.map((goal) => {
-        const percentage = Math.min(100, Math.round(goal.saved / goal.target * 100))
-        return <article className="saving-card" key={goal.id}><div className="saving-top"><span className="goal-icon"><Icon name="target" /></span><div><strong>{goal.name}</strong><small>Até {new Intl.DateTimeFormat('pt-BR').format(new Date(`${goal.deadline}T12:00:00`))}</small></div><b>{percentage}%</b></div><div className="progress"><i style={{ width: `${percentage}%` }} /></div><div className="saving-values"><span><small>Guardado</small><b>{money(goal.saved)}</b></span><span><small>Objetivo</small><b>{money(goal.target)}</b></span></div><Button variant="secondary" onClick={() => addSaved(goal)}>Registrar valor guardado</Button></article>
-      }) : <EmptyState icon="target" title="Crie sua primeira meta" text="Escolha um objetivo e acompanhe seu progresso sem contar o valor duas vezes." action={<Button onClick={() => openModal('goal')}>Adicionar meta</Button>} />}</div>
+        const percentage = Math.min(100, Math.round((goal.savedCents / goal.targetCents) * 100))
+        return <article className="saving-card" key={goal.id}><div className="saving-top"><span className="goal-icon"><Icon name="target" /></span><div><strong>{goal.name}</strong><small>{goal.deadline ? `Até ${new Intl.DateTimeFormat('pt-BR').format(new Date(`${goal.deadline}T12:00:00`))}` : 'Sem data definida'}</small></div><b>{percentage}%</b></div><div className="progress"><i style={{ width: `${percentage}%` }} /></div><div className="saving-values"><span><small>Guardado</small><b>{money(goal.saved)}</b></span><span><small>Objetivo</small><b>{money(goal.target)}</b></span></div><Button variant="secondary" onClick={() => openModal('save', goal)}>Guardar ou retirar valor</Button><div style={{ display: 'flex', justifyContent: 'center', gap: 28, marginTop: 4 }}><button type="button" className="text-button" style={linkStyle} onClick={() => openModal('goal', goal)}>Editar meta</button><button type="button" className="text-button" style={dangerStyle} onClick={() => onDeleteGoal(goal)}>Remover meta</button></div></article>
+      }) : <EmptyState icon="target" title="Crie sua primeira meta" text="Escolha um objetivo e acompanhe seu progresso. O valor que você guarda sai do saldo da conta, para não contar duas vezes." action={<Button onClick={() => openModal('goal')}>Adicionar meta</Button>} />}</div>
     </> : <>
       <SectionTitle aside={<button className="text-button" onClick={() => openModal('wish')}>+ Novo desejo</button>}>Itens desejados</SectionTitle>
-      <div className="stack">{wishes.length ? wishes.map((wish) => <article className="wish-card" key={wish.id}><span className="wish-icon"><Icon name="gift" /></span><div><strong>{wish.name}</strong><small>Prioridade {wish.priority.toLowerCase()}</small></div><b>{money(wish.value)}</b></article>) : <EmptyState icon="gift" title="Sua lista está vazia" text="Anote itens desejados e compare com suas prioridades antes de comprar." action={<Button onClick={() => openModal('wish')}>Adicionar desejo</Button>} />}</div>
+      <div className="stack">{wishes.length ? wishes.map((wish) => <article className="wish-card" key={wish.id}><span className="wish-icon"><Icon name="gift" /></span><div><strong>{wish.name}</strong><small>{`Prioridade ${wish.priority.toLowerCase()}`} · <button type="button" className="text-button" style={linkStyle} onClick={() => openModal('wish', wish)}>Editar</button> · <button type="button" className="text-button" style={dangerStyle} onClick={() => onDeleteWish(wish)}>Remover</button></small></div><b>{money(wish.value)}</b></article>) : <EmptyState icon="gift" title="Sua lista está vazia" text="Anote itens desejados e compare com suas prioridades antes de comprar." action={<Button onClick={() => openModal('wish')}>Adicionar desejo</Button>} />}</div>
     </>}
   </div>
 }
@@ -320,7 +320,7 @@ function ImportPage({ onBack, onConfirm, notify }) {
       <div className="sample-box"><div><strong>Quer testar primeiro?</strong><small>Use um CSV fictício com três lançamentos.</small></div><Button variant="secondary" onClick={() => loadText(example, 'exemplo-outubro.csv')}>Usar exemplo</Button></div>
     </>}
     {step === 2 && <>
-      <section className="file-summary"><span><Icon name="file" /></span><div><strong>{fileName}</strong><small>{preview.length} lançamentos encontrados</small></div><button className="text-button" onClick={() => { setStep(1); setPreview([]) }}>Trocar</button></section>
+      <section className="file-summary"><span><Icon name="file" /></span><div><strong>{fileName}</strong><small>{preview.length === 1 ? '1 lançamento encontrado' : `${preview.length} lançamentos encontrados`}</small></div><button className="text-button" onClick={() => { setStep(1); setPreview([]) }}>Trocar</button></section>
       <div className="notice">Confira descrições e valores antes de confirmar. Você poderá editar os lançamentos depois.</div>
       <SectionTitle>Prévia dos lançamentos</SectionTitle>
       <div className="preview-table">{preview.map((item) => <article key={item.id}><span className={`category-icon ${item.type}`}>{item.method === 'Pix' ? <PixMark /> : <Icon name="list" />}</span><div><strong>{item.description}</strong><small>{shortDate(item.date)} · {item.category}</small></div><b className={item.type}>{item.type === 'entrada' ? '+' : '−'} {money(item.value)}</b></article>)}</div>
@@ -369,22 +369,75 @@ function TransactionForm({ onClose, onSave, accounts, categories, recurrenceOnly
   </Modal>
 }
 
-function SimpleForm({ mode, goal, onClose, onSave }) {
-  const config = {
-    goal: { title: 'Nova meta de economia', fields: [['name', 'Nome da meta', 'Ex.: Curso de especialização'], ['target', 'Valor do objetivo', '0,00'], ['deadline', 'Data desejada', '']] },
-    wish: { title: 'Adicionar à lista de desejos', fields: [['name', 'Nome do item', 'Ex.: Notebook novo'], ['value', 'Valor estimado', '0,00'], ['priority', 'Prioridade', 'Média']] },
-    save: { title: 'Registrar valor guardado', fields: [['value', `Quanto você guardou para “${goal?.name}”?`, '0,00']] },
-  }[mode]
-  const [data, setData] = useState(mode === 'wish' ? { priority: 'Média' } : {})
+const centsToInput = (cents) => (cents / 100).toFixed(2).replace('.', ',')
+const PRIORITY_LABEL = { alta: 'Alta', media: 'Média', baixa: 'Baixa' }
+const PRIORITY_CODE = { 'Alta': 'alta', 'Média': 'media', 'Baixa': 'baixa' }
+const toGoal = (m) => ({ id: m.id, name: m.nome, targetCents: m.objetivoCentavos, savedCents: m.guardadoCentavos, target: m.objetivoCentavos / 100, saved: m.guardadoCentavos / 100, deadline: m.prazo || '' })
+const toWish = (d) => ({ id: d.id, name: d.nome, valueCents: d.valorCentavos, value: d.valorCentavos / 100, priority: PRIORITY_LABEL[d.prioridade] })
+const friendlyError = (problem) => (problem instanceof ErroCacife ? problem.message : 'Não foi possível salvar agora. Tente novamente.')
+
+function GoalForm({ goal, onClose, onSave }) {
+  const [data, setData] = useState({ name: goal?.name || '', target: goal ? centsToInput(goal.targetCents) : '', deadline: goal?.deadline || '' })
   const [error, setError] = useState('')
-  const submit = (event) => {
+  const [saving, setSaving] = useState(false)
+  const set = (key) => (event) => { setData({ ...data, [key]: event.target.value }); setError('') }
+  const submit = async (event) => {
     event.preventDefault()
-    if ((mode !== 'save' && !data.name?.trim()) || !(Number(String(data.target || data.value || '').replace(',', '.')) > 0) || (mode === 'goal' && !data.deadline)) { setError('Preencha os campos obrigatórios para continuar.'); return }
-    onSave(data)
+    const targetCents = reaisParaCentavos(data.target)
+    if (!data.name.trim()) { setError('Digite o nome da meta.'); return }
+    if (!(targetCents > 0)) { setError('Informe um valor de objetivo maior que zero.'); return }
+    setSaving(true)
+    try { await onSave({ name: data.name.trim(), targetCents, deadline: data.deadline || null }) } catch (problem) { console.error(problem); setError(friendlyError(problem)); setSaving(false) }
   }
-  return <Modal title={config.title} onClose={onClose}><form className="form" onSubmit={submit}>
-    {config.fields.map(([key, label, placeholder]) => <Field key={key} label={label}>{key === 'deadline' ? <input type="date" value={data[key] || ''} onChange={(e) => setData({ ...data, [key]: e.target.value })} /> : key === 'priority' ? <select value={data[key] || 'Média'} onChange={(e) => setData({ ...data, [key]: e.target.value })}><option>Baixa</option><option>Média</option><option>Alta</option></select> : <input inputMode={key === 'name' ? undefined : 'decimal'} value={data[key] || ''} placeholder={placeholder} onChange={(e) => setData({ ...data, [key]: e.target.value })} />}</Field>)}
-    {error && <p className="form-error">{error}</p>}<div className="form-actions"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Salvar</Button></div>
+  return <Modal title={goal ? 'Editar meta' : 'Nova meta de economia'} onClose={onClose}><form className="form" onSubmit={submit}>
+    <Field label="Nome da meta"><input value={data.name} onChange={set('name')} placeholder="Ex.: Curso de especialização" maxLength={50} /></Field>
+    <Field label="Valor do objetivo"><input inputMode="decimal" value={data.target} onChange={set('target')} placeholder="0,00" /></Field>
+    <Field label="Data desejada (opcional)"><input type="date" value={data.deadline} onChange={set('deadline')} /></Field>
+    {error && <p className="form-error">{error}</p>}
+    <div className="form-actions"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={saving}>Salvar</Button></div>
+  </form></Modal>
+}
+
+function WishForm({ wish, onClose, onSave }) {
+  const [data, setData] = useState({ name: wish?.name || '', value: wish ? centsToInput(wish.valueCents) : '', priority: wish?.priority || 'Média' })
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const set = (key) => (event) => { setData({ ...data, [key]: event.target.value }); setError('') }
+  const submit = async (event) => {
+    event.preventDefault()
+    const valueCents = reaisParaCentavos(data.value)
+    if (!data.name.trim()) { setError('Digite o nome do item.'); return }
+    if (!(valueCents > 0)) { setError('Informe um valor maior que zero.'); return }
+    setSaving(true)
+    try { await onSave({ name: data.name.trim(), valueCents, priority: PRIORITY_CODE[data.priority] }) } catch (problem) { console.error(problem); setError(friendlyError(problem)); setSaving(false) }
+  }
+  return <Modal title={wish ? 'Editar desejo' : 'Adicionar à lista de desejos'} onClose={onClose}><form className="form" onSubmit={submit}>
+    <Field label="Nome do item"><input value={data.name} onChange={set('name')} placeholder="Ex.: Notebook novo" maxLength={60} /></Field>
+    <Field label="Valor estimado"><input inputMode="decimal" value={data.value} onChange={set('value')} placeholder="0,00" /></Field>
+    <Field label="Prioridade"><select value={data.priority} onChange={set('priority')}><option>Baixa</option><option>Média</option><option>Alta</option></select></Field>
+    {error && <p className="form-error">{error}</p>}
+    <div className="form-actions"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={saving}>Salvar</Button></div>
+  </form></Modal>
+}
+
+function SavingForm({ goal, accounts, onClose, onSave }) {
+  const [data, setData] = useState({ kind: 'guardar', accountId: accounts[0]?.id ?? '', value: '' })
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const submit = async (event) => {
+    event.preventDefault()
+    const valueCents = reaisParaCentavos(data.value)
+    if (!data.accountId) { setError('Crie uma conta antes de guardar valores.'); return }
+    if (!(valueCents > 0)) { setError('Informe um valor maior que zero.'); return }
+    setSaving(true)
+    try { await onSave({ goalId: goal.id, accountId: data.accountId, cents: data.kind === 'guardar' ? valueCents : -valueCents }) } catch (problem) { console.error(problem); setError(friendlyError(problem)); setSaving(false) }
+  }
+  return <Modal title="Guardar ou retirar valor" subtitle={goal.name} onClose={onClose}><form className="form" onSubmit={submit}>
+    <div className="type-switch"><button type="button" className={data.kind === 'guardar' ? 'active income' : ''} onClick={() => { setData({ ...data, kind: 'guardar' }); setError('') }}>Guardar</button><button type="button" className={data.kind === 'retirar' ? 'active expense' : ''} onClick={() => { setData({ ...data, kind: 'retirar' }); setError('') }}>Retirar</button></div>
+    <Field label="Conta" hint={data.kind === 'guardar' ? 'O valor sai do saldo dessa conta e vai para a meta.' : 'O valor volta para o saldo dessa conta.'}><select value={data.accountId} onChange={(e) => { setData({ ...data, accountId: Number(e.target.value) }); setError('') }}>{accounts.map((item) => <option key={item.id} value={item.id}>{`${item.nome} · ${centavosParaReais(item.saldoCentavos)}`}</option>)}</select></Field>
+    <Field label="Valor"><input inputMode="decimal" value={data.value} onChange={(e) => { setData({ ...data, value: e.target.value.replace(/[^0-9,.]/g, '') }); setError('') }} placeholder="0,00" /></Field>
+    {error && <p className="form-error">{error}</p>}
+    <div className="form-actions"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={saving}>{data.kind === 'guardar' ? 'Guardar valor' : 'Retirar valor'}</Button></div>
   </form></Modal>
 }
 
@@ -468,8 +521,8 @@ function App() {
   const [transactions, setTransactions] = useState([])
   const [categorias, setCategorias] = useState([])
   const [recurrences, setRecurrences] = useStoredState('cacife-recurrences', initialRecurrences)
-  const [goals, setGoals] = useStoredState('cacife-goals', initialGoals)
-  const [wishes, setWishes] = useStoredState('cacife-wishes', initialWishes)
+  const [goals, setGoals] = useState([])
+  const [wishes, setWishes] = useState([])
   const [nome, setNome] = useState(undefined)
   useEffect(() => {
     let ativo = true
@@ -494,6 +547,8 @@ function App() {
   const recarregarMovimentacoes = async () => {
     setTransactions((await listarMovimentacoes({ limite: 5000 })).map(toTransaction))
     setCategorias(await listarCategorias())
+    setGoals((await listarMetas()).map(toGoal))
+    setWishes((await listarDesejos()).map(toWish))
   }
   const recarregarTudo = async () => {
     await recarregarContas()
@@ -538,11 +593,31 @@ function App() {
     setRecurrences((current) => [{ id: Date.now(), title: form.description, type: form.type, value: form.value, date: form.date, time: form.time, frequency: form.frequency, method: form.method }, ...current])
     setModal(null); notify('Recorrência criada com sucesso')
   }
-  const saveSimple = (mode, data) => {
-    if (mode === 'goal') setGoals((current) => [...current, { id: Date.now(), name: data.name, target: Number(String(data.target).replace(',', '.')), saved: 0, deadline: data.deadline }])
-    if (mode === 'wish') setWishes((current) => [...current, { id: Date.now(), name: data.name, value: Number(String(data.value).replace(',', '.')), priority: data.priority }])
-    if (mode === 'save') setGoals((current) => current.map((item) => item.id === modal.data.id ? { ...item, saved: item.saved + Number(String(data.value).replace(',', '.')) } : item))
-    setModal(null); notify(mode === 'save' ? 'Valor guardado registrado' : mode === 'goal' ? 'Meta criada com sucesso' : 'Desejo adicionado à lista')
+  const saveGoal = async (form, goal) => {
+    if (goal) await atualizarMeta({ id: goal.id, nome: form.name, objetivoCentavos: form.targetCents, prazo: form.deadline })
+    else await criarMeta({ nome: form.name, objetivoCentavos: form.targetCents, prazo: form.deadline })
+    await recarregarTudo()
+    setModal(null); notify(goal ? 'Meta atualizada' : 'Meta criada com sucesso')
+  }
+  const saveWish = async (form, wish) => {
+    if (wish) await atualizarDesejo({ id: wish.id, nome: form.name, valorCentavos: form.valueCents, prioridade: form.priority })
+    else await criarDesejo({ nome: form.name, valorCentavos: form.valueCents, prioridade: form.priority })
+    await recarregarTudo()
+    setModal(null); notify(wish ? 'Desejo atualizado' : 'Desejo adicionado à lista')
+  }
+  const saveSaving = async (form) => {
+    await registrarAporte({ metaId: form.goalId, contaId: form.accountId, valorCentavos: form.cents })
+    await recarregarTudo()
+    setModal(null); notify(form.cents > 0 ? 'Valor guardado na meta' : 'Valor retirado da meta')
+  }
+  const deleteGoal = async (goal) => {
+    const text = goal.savedCents > 0 ? `Remover a meta “${goal.name}”? Os ${money(goal.saved)} guardados voltam para as contas de onde saíram.` : `Remover a meta “${goal.name}”?`
+    if (!window.confirm(text)) return
+    try { await excluirMeta(goal.id); await recarregarTudo(); notify('Meta removida') } catch (problem) { console.error(problem); notify('Não foi possível remover agora.') }
+  }
+  const deleteWish = async (wish) => {
+    if (!window.confirm(`Remover “${wish.name}” da lista de desejos?`)) return
+    try { await excluirDesejo(wish.id); await recarregarTudo(); notify('Desejo removido') } catch (problem) { console.error(problem); notify('Não foi possível remover agora.') }
   }
   const importItems = async (items) => {
     const byName = new Map((contas || []).map((conta) => [conta.nome.toLowerCase(), conta.id]))
@@ -566,14 +641,16 @@ function App() {
       {view === 'inicio' && <Home onNew={() => setModal({ type: 'transaction' })} onNavigate={navigate} recurrences={recurrences} goals={goals} userName={nome} accounts={contas} onAddAccount={() => setModal({ type: 'account' })} transactions={transactions} />}
       {view === 'movimentacoes' && <Movements transactions={transactions} accounts={contas || []} onNew={() => setModal({ type: 'transaction' })} onImport={openImport} />}
       {view === 'calendario' && <Calendar recurrences={recurrences} onNewRecurrence={() => setModal({ type: 'recurrence' })} />}
-      {view === 'economias' && <Economies goals={goals} setGoals={setGoals} wishes={wishes} setWishes={setWishes} openModal={(type, data) => setModal({ type, data })} notify={notify} />}
+      {view === 'economias' && <Economies goals={goals} wishes={wishes} openModal={(type, data) => setModal({ type, data })} onDeleteGoal={deleteGoal} onDeleteWish={deleteWish} />}
       {view === 'importar' && <ImportPage onBack={() => navigate(previousView === 'inicio' ? 'movimentacoes' : previousView)} onConfirm={importItems} notify={notify} />}
     </main>
     {view !== 'importar' && <BottomNav view={view} onChange={navigate} onNew={() => setModal({ type: 'transaction' })} />}
     {modal?.type === 'account' && <Modal title="Nova conta" onClose={() => setModal(null)}><AccountForm institutions={instituicoes} onCancel={() => setModal(null)} onSave={saveAccount} /></Modal>}
     {modal?.type === 'transaction' && <TransactionForm accounts={contas || []} categories={categorias} onClose={() => setModal(null)} onSave={saveTransaction} />}
     {modal?.type === 'recurrence' && <TransactionForm recurrenceOnly accounts={contas || []} categories={categorias} onClose={() => setModal(null)} onSave={saveRecurrence} />}
-    {['goal', 'wish', 'save'].includes(modal?.type) && <SimpleForm mode={modal.type} goal={modal.data} onClose={() => setModal(null)} onSave={(data) => saveSimple(modal.type, data)} />}
+    {modal?.type === 'goal' && <GoalForm goal={modal.data} onClose={() => setModal(null)} onSave={(form) => saveGoal(form, modal.data)} />}
+    {modal?.type === 'wish' && <WishForm wish={modal.data} onClose={() => setModal(null)} onSave={(form) => saveWish(form, modal.data)} />}
+    {modal?.type === 'save' && <SavingForm goal={modal.data} accounts={contas || []} onClose={() => setModal(null)} onSave={saveSaving} />}
     <Toast message={toast} />
   </div>
 }

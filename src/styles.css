@@ -373,3 +373,7 @@ b.despesa { color: #b7463e; }
 .welcome-card .form-actions .button { flex: 1; width: 100%; justify-content: center; }
 
 .form-grid.two { align-items: start; }
+
+.form-grid.two { align-items: start; }
+
+.saving-card .text-button { font-size: 14px !important; }
